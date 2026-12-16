@@ -1,0 +1,8 @@
+[tool.pytest.ini_options]
+# Lets tests `import app` without installing the project as a package.
+pythonpath = ["."]
+addopts = "-ra"
+filterwarnings = [
+    # FastAPI's TestClient still works with httpx; httpx stays because the public tests use it.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]

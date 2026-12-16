@@ -1,0 +1,9 @@
+# Runtime dependencies, pinned so every machine installs the same thing.
+fastapi==0.168.1
+uvicorn==0.58.0
+pydantic-settings==2.16.4
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+# Alembic runs the migrations; it needs SQLAlchemy to connect, but the app itself doesn't use SQLAlchemy.
+alembic==1.20.1
+sqlalchemy==2.1.10
