@@ -1,0 +1,65 @@
+import psycopg
+import pytest
+from alembic import command
+from psycopg import errors
+
+from tests.db.helpers import insert_version
+
+TABLES = {"suggestions", "schema_versions", "build_jobs", "current_builds", "rejected_values"}
+
+
+def table_names(conn: psycopg.Connection) -> set[str]:
+    rows = conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+    return {name for (name,) in rows}
+
+
+def test_migrations_create_every_table_and_the_clean_schema(conn):
+    assert TABLES <= table_names(conn)
+    assert conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'clean'").fetchone()
+
+
+def test_version_numbers_are_unique_per_dataset(conn, dataset):
+    insert_version(conn, "green_valley", dataset, 1)
+    with pytest.raises(errors.UniqueViolation):
+        insert_version(conn, "green_valley", dataset, 1)
+
+
+def test_another_tenant_can_use_the_same_version_number(conn, dataset):
+    insert_version(conn, "green_valley", dataset, 1)
+    insert_version(conn, "sunrise", dataset, 1)
+
+
+def test_version_numbers_start_at_one(conn, dataset):
+    with pytest.raises(errors.CheckViolation):
+        insert_version(conn, "green_valley", dataset, 0)
+
+
+def test_a_succeeded_build_must_account_for_every_row(conn, dataset):
+    vid = insert_version(conn, "green_valley", dataset, 1)
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(
+            "INSERT INTO build_jobs (tenant_id, dataset, version_id, status, rows_received, rows_loaded, rows_rejected) "
+            "VALUES ('green_valley', %s, %s, 'succeeded', 10, 8, 1)",
+            (dataset, vid),
+        )
+
+
+def test_only_duplicate_id_rejections_have_no_column(conn, dataset):
+    vid = insert_version(conn, "green_valley", dataset, 1)
+    (job,) = conn.execute(
+        "INSERT INTO build_jobs (tenant_id, dataset, version_id) VALUES ('green_valley', %s, %s) RETURNING id",
+        (dataset, vid),
+    ).fetchone()
+    insert = ("INSERT INTO rejected_values (job_id, source_file, source_row, column_name, value, reason) "
+              "VALUES (%s, 'f.csv', 1, %s, 'x', %s)")
+    conn.execute(insert, (job, None, "duplicate_id"))
+    conn.execute(insert, (job, "Marks", "cannot_convert"))
+    with pytest.raises(errors.CheckViolation):
+        conn.execute(insert, (job, None, "cannot_convert"))
+
+
+def test_downgrade_then_upgrade_round_trips(alembic_cfg, conn):
+    command.downgrade(alembic_cfg, "base")
+    assert not TABLES & table_names(conn)
+    command.upgrade(alembic_cfg, "head")
+    assert TABLES <= table_names(conn)
