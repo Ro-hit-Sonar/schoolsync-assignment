@@ -5,8 +5,11 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app import errors
+from app.api import suggestions, versions
 from app.config import Settings, get_settings
 from app.db import create_pool
+from app.tenancy import check_tenant, load_api_keys
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -23,6 +26,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pool.close()
 
     app = FastAPI(title="SchoolSync schema registry and clean-table service", lifespan=lifespan)
+    app.state.api_keys = load_api_keys(settings.tenants_file) #loads the api keys from the tenants file
+    app.middleware("http")(check_tenant) #checks the tenant
+    errors.install(app) #installs the error handling middleware
+    app.include_router(suggestions.router)  # plug in 3 suggestion endpoints
+    app.include_router(versions.router) # plug in 2 version endpoints
 #get endpoint at /heathz
     @app.get("/healthz")
     def healthz(request: Request) -> JSONResponse:

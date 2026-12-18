@@ -11,8 +11,12 @@ import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.main import create_app
+from seed.load_seed import DDL
+from tests.db.helpers import Api
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,7 +31,7 @@ def test_db_url() -> str:
         pytest.fail("TEST_DATABASE_URL must not be the service database: these tests drop every table")
     return url
 
-
+#load the alembic.ini file and point it to the test database url 
 @pytest.fixture(scope="session")
 def alembic_cfg(test_db_url: str) -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
@@ -53,3 +57,26 @@ def dataset() -> str:
     """A fresh dataset name per test, so tests never see each other's rows."""
     return f"ds_{uuid.uuid4().hex[:10]}"
 
+
+@pytest.fixture(scope="session")
+def raw_table(test_db_url: str, migrated_db: None) -> None:
+    """raw_records belongs to the seed loader, so the test database gets it from the loader's own DDL."""
+    with psycopg.connect(test_db_url, autocommit=True) as c:
+        c.execute(DDL)
+
+
+@pytest.fixture(scope="session")
+def client(test_db_url: str, raw_table: None):
+    """The whole app, in-process, talking to the test database."""
+    with TestClient(create_app(Settings(database_url=test_db_url))) as c:
+        yield c
+
+
+@pytest.fixture
+def gv(client) -> Api:
+    return Api(client, "green_valley")
+
+
+@pytest.fixture
+def sr(client) -> Api:
+    return Api(client, "sunrise")
