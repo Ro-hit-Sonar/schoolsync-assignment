@@ -8,14 +8,18 @@ from psycopg_pool import ConnectionPool
 
 def create_pool(conninfo: str, min_size: int, max_size: int) -> ConnectionPool:
     # open=False: the app's lifespan opens it, so importing this module never touches the database.
-    return ConnectionPool(conninfo, min_size=min_size, max_size=max_size, open=False)
+    # autocommit: each statement stands alone unless the code opens `with conn.transaction():`, so every
+    # write says exactly where its transaction starts and ends.
+    return ConnectionPool(conninfo, min_size=min_size, max_size=max_size, open=False,
+                          kwargs={"autocommit": True})
 
 
 def get_conn(request: Request) -> Iterator[psycopg.Connection]:
     """ this function is responsible for giving each API request a db connection and retun it when the request finishes FastAPI dependency: one pooled connection per request.
 
-    On leaving the block the pool commits if the request succeeded, rolls back if it raised,
-    and takes the connection back.
+    Writes commit inside their own `with conn.transaction():` blocks, before the route returns.
+    The code after `yield` runs only once the response has been sent, which is too late to commit:
+    the client could already be asking for a version that isn't saved yet.
     """
     #request.app , access the FASTAPI app , .state  accesses the application's shared storage .pool retrieves the connection pool stored in the application's shared storage
     pool: ConnectionPool = request.app.state.pool
