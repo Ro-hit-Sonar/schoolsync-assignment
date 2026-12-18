@@ -6,7 +6,8 @@ from sqlalchemy import create_engine, pool
 
 config = context.config
 if config.config_file_name:
-    fileConfig(config.config_file_name)
+    # Keep loggers that already exist (the app's): the tests run migrations in the same process.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 
 def database_url() -> str:
