@@ -14,8 +14,9 @@ VENV := .venv
 BIN := $(VENV)/bin
 HOST ?= 127.0.0.1
 PORT ?= 8000
+TEST_API_PORT ?= 8001
 
-.PHONY: setup migrate seed run test
+.PHONY: setup migrate seed run test test-public
 
 setup:    ## create a virtual environment and install dependencies
 	@test -n "$(PYTHON)" || { echo "Python 3.11+ not found. Install it or pass PYTHON=/path/to/python3.11"; exit 1; }
@@ -34,3 +35,12 @@ run:      ## start the API on http://localhost:8000
 
 test:     ## run our unit and database tests (the database tests use TEST_DATABASE_URL)
 	$(BIN)/pytest tests --ignore=tests/public
+
+# The public tests talk to a running service. This starts a fresh one on a spare port (against
+# DATABASE_URL, as the tests expect), runs them, and stops it again even if they fail.
+# Extra pytest arguments: make test-public ARGS="-k suggestions"
+test-public:  ## run the public tests against a fresh server
+	@$(BIN)/uvicorn app.main:app --host 127.0.0.1 --port $(TEST_API_PORT) --log-level warning & pid=$$!; \
+	trap 'kill $$pid' EXIT; \
+	$(BIN)/python scripts/wait_healthy.py http://127.0.0.1:$(TEST_API_PORT) && \
+	BASE_URL=http://127.0.0.1:$(TEST_API_PORT) $(BIN)/pytest tests/public $(ARGS)
