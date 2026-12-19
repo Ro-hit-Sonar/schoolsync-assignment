@@ -20,6 +20,7 @@ class RawRow:
     source_file: str
     source_row: int
     data: Mapping[str, object]  # row_data exactly as stored: every value is text
+    raw_id: int = 0  # raw_records.id: tells apart two rows from the same file and row number
 
 
 @dataclass(frozen=True)
