@@ -77,3 +77,9 @@ class ApprovalIn(BaseModel):
 
     def overrides(self) -> list[dict]:
         return [c.model_dump(exclude_none=True) for c in self.columns]
+
+
+class BuildIn(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    version: int

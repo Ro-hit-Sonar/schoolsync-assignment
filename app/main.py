@@ -6,10 +6,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app import errors
-from app.api import suggestions, versions
+from app.api import builds, rows, suggestions, versions
 from app.config import Settings, get_settings
 from app.db import create_pool
 from app.tenancy import check_tenant, load_api_keys
+from app.worker import BuildWorker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -20,9 +21,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pool = create_pool(settings.database_url, settings.db_pool_min_size, settings.db_pool_max_size)
         pool.open()
         app.state.pool = pool
+        worker = BuildWorker(pool, threads=settings.build_workers)
+        worker.start()
+        app.state.worker = worker
         try:
             yield
         finally:
+            worker.stop()  # before the pool closes: a build in progress still needs its connection
             pool.close()
 
     app = FastAPI(title="SchoolSync schema registry and clean-table service", lifespan=lifespan)
@@ -31,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     errors.install(app) #installs the error handling middleware
     app.include_router(suggestions.router)  # plug in 3 suggestion endpoints
     app.include_router(versions.router) # plug in 2 version endpoints
+    app.include_router(builds.router)  # start a build, follow its job
+    app.include_router(rows.router)  # read clean rows and rejected values
 #get endpoint at /heathz
     @app.get("/healthz")
     def healthz(request: Request) -> JSONResponse:

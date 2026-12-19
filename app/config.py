@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     test_database_url: str | None = None
     db_pool_min_size: int = 1
     db_pool_max_size: int = 10
+    build_workers: int = 2  # background threads that run builds
     # Which API key belongs to which school group. In production this would come from a secrets store.
     tenants_file: Path = ROOT / "seed" / "tenants.json"
 

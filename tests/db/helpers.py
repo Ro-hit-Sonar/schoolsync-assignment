@@ -1,5 +1,6 @@
 """Small SQL helpers shared by the database tests. Also helps to insert the version into the schema_versions table. so there is something they can work with """
 import json
+import time
 from pathlib import Path
 
 import psycopg
@@ -54,3 +55,29 @@ class Api:
         r = self.post("/suggestions", {"dataset": dataset, "columns": columns})
         assert r.status_code == expect, r.text
         return r.json()
+
+    def build(self, dataset: str, version: int, timeout: float = 30) -> dict:
+        """Start a build and wait for it to finish; returns the finished job."""
+        r = self.post(f"/datasets/{dataset}/builds", {"version": version})
+        assert r.status_code == 202, r.text
+        job_id = r.json()["job_id"]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            job = self.get(f"/jobs/{job_id}").json()
+            if job["status"] in ("succeeded", "failed"):
+                return job
+            time.sleep(0.05)
+        raise AssertionError(f"job {job_id} did not finish in {timeout}s")
+
+    def pages(self, dataset: str, kind: str = "rows", **params) -> list[dict]:
+        """Every row (or rejected value) of a dataset, following next_cursor page by page."""
+        key = "rows" if kind == "rows" else "items"
+        out, cursor = [], None
+        while True:
+            r = self.get(f"/datasets/{dataset}/{kind}", params={**params, **({"cursor": cursor} if cursor else {})})
+            assert r.status_code == 200, r.text
+            body = r.json()
+            out += body[key]
+            cursor = body["next_cursor"]
+            if not cursor:
+                return out
