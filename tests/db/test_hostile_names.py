@@ -1,7 +1,11 @@
 """Names from a school's file are data, never SQL. A hostile name must do no harm."""
-from tests.db.helpers import add_rows, col
+import pytest
+
+from tests.db.helpers import PROBLEM, add_rows, col
 
 HOSTILE = 'marks"; DROP TABLE raw_records; --'
+# Names that break naive SQL or string formatting in different ways.
+NASTY_NAMES = ["'; DROP TABLE raw_records; --", 'say "hi"', "back\\slash", "%s %(x)s {0}", "名前 ✓", "x" * 200]
 
 
 def test_a_hostile_column_name_builds_and_reads_back_like_any_other(conn, gv, dataset):
@@ -19,9 +23,50 @@ def test_a_hostile_column_name_builds_and_reads_back_like_any_other(conn, gv, da
     assert gv.get(f"/datasets/{dataset}/rows", params={"limit": 1}).json()["rows"][0]["marks"] == 0
 
 
-def test_a_hostile_dataset_name_is_only_a_value(conn, gv):
-    name = "x'; DROP TABLE raw_records; --"
+def test_many_hostile_column_names_are_checked_built_and_read_back_as_plain_data(conn, gv, dataset):
+    meanings = ["student_name", "house", "remarks", "room", "class_teacher", "other"]
+    add_rows(conn, "green_valley", dataset,
+             [{"Code": f"S{i}", **{name: f"v{i}" for name in NASTY_NAMES}} for i in range(1, 4)])
     before = conn.execute("SELECT count(*) FROM raw_records").fetchone()[0]
-    assert gv.post(f"/datasets/{name}/builds", {"version": 1}).status_code == 404
-    assert gv.get(f"/datasets/{name}/rows").status_code == 404
+    result = gv.suggest(dataset, [col("Code", "student_id", pid=True)] +
+                        [col(name, meaning) for name, meaning in zip(NASTY_NAMES, meanings)])
+    assert result["decision"] == "approved", result
+    found = {c["column"] for c in result["checks"] if c["check"] == "column_exists" and c["passed"]}
+    assert found == {"Code", *NASTY_NAMES}  # each name was looked up exactly as sent
+    assert gv.build(dataset, result["version"])["rows_loaded"] == 3
+    first = gv.get(f"/datasets/{dataset}/rows").json()["rows"][0]
+    assert all(first[meaning] == "v1" for meaning in meanings)
     assert conn.execute("SELECT count(*) FROM raw_records").fetchone()[0] == before
+
+
+def test_a_source_name_over_200_characters_is_422(gv, dataset):
+    assert gv.post("/suggestions", {"dataset": dataset, "columns": [col("x" * 201, "other")]}).status_code == 422
+
+
+HOSTILE_DATASET = "x'; DROP TABLE raw_records; --"
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", f"/datasets/{HOSTILE_DATASET}/versions", None),
+    ("GET", f"/datasets/{HOSTILE_DATASET}/versions/1", None),
+    ("POST", f"/datasets/{HOSTILE_DATASET}/builds", {"version": 1}),
+    ("GET", f"/datasets/{HOSTILE_DATASET}/rows", None),
+    ("GET", f"/datasets/{HOSTILE_DATASET}/rejected?version=1", None),
+    ("POST", "/joins/check", {"left": {"dataset": HOSTILE_DATASET, "column": "student_id"},
+                              "right": {"dataset": HOSTILE_DATASET, "column": "student_id"}}),
+])
+def test_a_hostile_dataset_name_is_only_ever_a_value(conn, gv, method, path, body):
+    before = conn.execute("SELECT count(*) FROM raw_records").fetchone()[0]
+    r = gv.client.request(method, gv.base + path, headers=gv.headers, json=body)
+    assert r.status_code == 404 and r.headers["content-type"].startswith(PROBLEM)
+    assert conn.execute("SELECT count(*) FROM raw_records").fetchone()[0] == before
+
+
+def test_a_hostile_dataset_name_in_a_suggestion_is_422(gv):
+    r = gv.post("/suggestions", {"dataset": HOSTILE_DATASET, "columns": [col("A", "other")]})
+    assert r.status_code == 422  # dataset names must match ^[a-z][a-z0-9_]{0,62}$
+
+
+def test_a_hostile_school_group_in_the_path_is_404(gv):
+    r = gv.client.get("/v1/tenants/green_valley' OR '1'='1/datasets/students/versions", headers=gv.headers)
+    assert r.status_code == 404 and r.headers["content-type"].startswith(PROBLEM)

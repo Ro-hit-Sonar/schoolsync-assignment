@@ -27,6 +27,11 @@ def test_the_key_is_checked_before_the_body(client):
     ("POST", "/suggestions"),
     ("GET", "/suggestions/00000000-0000-0000-0000-000000000000"),
     ("POST", "/suggestions/00000000-0000-0000-0000-000000000000/approve"),
+    ("POST", "/datasets/students/builds"),
+    ("GET", "/jobs/00000000-0000-0000-0000-000000000000"),
+    ("GET", "/datasets/students/rows"),
+    ("GET", "/datasets/students/rejected?version=1"),
+    ("POST", "/joins/check"),
 ])
 def test_another_groups_path_is_404_and_looks_like_nothing_exists(client, method, path):
     theirs = client.request(method, f"/v1/tenants/sunrise{path}", headers=GV_KEY, json={})
