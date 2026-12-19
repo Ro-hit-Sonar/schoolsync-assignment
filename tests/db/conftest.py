@@ -3,6 +3,8 @@
 The session starts by migrating the test database down to nothing and back up to the latest
 revision, so every run checks that the migrations work on an empty database.
 """
+import json
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -14,6 +16,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
+from app.logs import JsonFormatter
 from app.main import create_app
 from seed.load_seed import DDL
 from tests.db.helpers import Api
@@ -80,3 +83,26 @@ def gv(client) -> Api:
 @pytest.fixture
 def sr(client) -> Api:
     return Api(client, "sunrise")
+
+
+class _JsonLines(logging.Handler):
+    """Keeps every log line as the parsed JSON the service would print. It formats each record the
+    moment it's written, as the real handler does, so the request id and school group are the
+    ones that were current at that moment."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.setFormatter(JsonFormatter())
+        self.lines: list[dict] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(json.loads(self.format(record)))
+
+
+@pytest.fixture
+def log_lines(client) -> list[dict]:
+    """The JSON log lines written while the test runs."""
+    handler = _JsonLines()
+    logging.getLogger().addHandler(handler)
+    yield handler.lines
+    logging.getLogger().removeHandler(handler)

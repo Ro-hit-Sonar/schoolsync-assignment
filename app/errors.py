@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.logs import request_id_var
+
 log = logging.getLogger("schoolsync")
 
 PROBLEM_JSON = "application/problem+json"
@@ -73,9 +75,16 @@ async def _http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     return problem_response(exc.status_code, code, detail, headers=getattr(exc, "headers", None))
 
 
+def internal_error(request_id: str | None) -> JSONResponse:
+    """A 500 that tells the caller what to quote, and nothing about what went wrong inside."""
+    return problem_response(500, "internal_error", "Something went wrong on our side. If it keeps happening, "
+                            f"quote request id {request_id}.", request_id=request_id)
+
+
 async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+    # A safety net: track_request normally catches these first, with the request id in hand.
     log.exception("unhandled error on %s %s", request.method, request.url.path)
-    return problem_response(500, "internal_error", "Something went wrong on our side. It has been logged.")
+    return internal_error(request_id_var.get())
 
 
 def install(app: FastAPI) -> None:

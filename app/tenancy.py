@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import Request
 
 from app.errors import not_found, problem_response
+from app.logs import tenant_var
 
 #loads the api keys from the tenants file - helper function
 def load_api_keys(path: Path) -> dict[str, str]:
@@ -41,12 +42,14 @@ async def check_tenant(request: Request, call_next):
         return problem_response(401, "unauthorized", "Send a valid API key in the X-Api-Key header.",
                                 headers={"WWW-Authenticate": 'ApiKey header="X-Api-Key"'})
 
+    request.state.caller = tenant  # whose key this is, for the access log, even if the path is refused
     parts = path.split("/")  # ['', 'v1', 'tenants', '<tenant>', ...]
     if len(parts) < 4 or parts[2] != "tenants" or parts[3] != tenant:
         e = not_found() #returns a 404 error
         return problem_response(e.status, e.code, e.detail)
 
     request.state.tenant = tenant
+    tenant_var.set(tenant)  # every log line for this request names the group
     return await call_next(request)
 
 

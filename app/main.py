@@ -9,12 +9,15 @@ from app import errors
 from app.api import builds, joins, rows, suggestions, versions
 from app.config import Settings, get_settings
 from app.db import create_pool
+from app.logs import configure_logging
+from app.request_context import track_request
 from app.tenancy import check_tenant, load_api_keys
 from app.worker import BuildWorker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    configure_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -33,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="SchoolSync schema registry and clean-table service", lifespan=lifespan)
     app.state.api_keys = load_api_keys(settings.tenants_file) #loads the api keys from the tenants file
     app.middleware("http")(check_tenant) #checks the tenant
+    # Added last, so it runs first: every request, even a refused one, gets an id and an access line.
+    app.middleware("http")(track_request)
     errors.install(app) #installs the error handling middleware
     app.include_router(suggestions.router)  # plug in 3 suggestion endpoints
     app.include_router(versions.router) # plug in 2 version endpoints

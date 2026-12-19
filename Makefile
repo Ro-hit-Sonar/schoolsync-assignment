@@ -39,10 +39,11 @@ test-own:  ## run our unit and database tests (the database tests use TEST_DATAB
 	$(BIN)/pytest tests --ignore=tests/public
 
 # The public tests talk to a running service. This starts a fresh one on a spare port (against
-# DATABASE_URL, as the tests expect), runs them, and stops it again even if they fail.
+# DATABASE_URL, as the tests expect), runs them, and stops it again even if they fail. It logs
+# warnings and errors only, so its output doesn't bury the test results.
 # Extra pytest arguments: make test-public ARGS="-k suggestions"
 test-public:  ## run the public tests against a fresh server
-	@$(BIN)/uvicorn app.main:app --host 127.0.0.1 --port $(TEST_API_PORT) --log-level warning & pid=$$!; \
+	@LOG_LEVEL=WARNING $(BIN)/uvicorn app.main:app --host 127.0.0.1 --port $(TEST_API_PORT) --log-level warning & pid=$$!; \
 	trap 'kill $$pid' EXIT; \
 	$(BIN)/python scripts/wait_healthy.py http://127.0.0.1:$(TEST_API_PORT) && \
 	BASE_URL=http://127.0.0.1:$(TEST_API_PORT) $(BIN)/pytest tests/public $(ARGS)
