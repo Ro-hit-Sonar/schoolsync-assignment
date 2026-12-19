@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app import errors
-from app.api import builds, rows, suggestions, versions
+from app.api import builds, joins, rows, suggestions, versions
 from app.config import Settings, get_settings
 from app.db import create_pool
 from app.tenancy import check_tenant, load_api_keys
@@ -38,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(versions.router) # plug in 2 version endpoints
     app.include_router(builds.router)  # start a build, follow its job
     app.include_router(rows.router)  # read clean rows and rejected values
+    app.include_router(joins.router)  # can two clean tables be joined safely?
 #get endpoint at /heathz
     @app.get("/healthz")
     def healthz(request: Request) -> JSONResponse:

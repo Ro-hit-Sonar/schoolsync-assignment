@@ -23,7 +23,7 @@ def _not_built(dataset: str, what: str) -> ProblemError:
                         f"Start one with POST /datasets/{dataset}/builds, then try again once the job succeeds.")
 
 
-def _build_to_read(conn: psycopg.Connection, tenant: str, dataset: str, version: int | None
+def build_to_read(conn: psycopg.Connection, tenant: str, dataset: str, version: int | None
                    ) -> tuple[int, int, uuid.UUID]:
     """(version, version id, job id) of the build to read: the version asked for, or else the
     highest version that has a completed build."""
@@ -58,7 +58,7 @@ def get_rows(conn: psycopg.Connection, tenant: str, dataset: str, version: int |
     """One page of clean rows, as JSON text. The rows' JSON comes from Postgres and is passed
     through unchanged, so decimals stay exact."""
     after = _after(cursor, ROW_KEY)
-    version, version_id, job_id = _build_to_read(conn, tenant, dataset, version)
+    version, version_id, job_id = build_to_read(conn, tenant, dataset, version)
     columns = version_repo.columns_by_id(conn, version_id)
     page = clean.page_rows(conn, job_id, columns, after, limit + 1)  # one extra says if there's a next page
     next_cursor = encode_cursor(page[limit - 1][:3]) if len(page) > limit else None
@@ -70,7 +70,7 @@ def get_rows(conn: psycopg.Connection, tenant: str, dataset: str, version: int |
 def get_rejected(conn: psycopg.Connection, tenant: str, dataset: str, version: int, limit: int,
                  cursor: str | None) -> dict:
     after = _after(cursor, REJECTION_KEY)
-    version, _, job_id = _build_to_read(conn, tenant, dataset, version)
+    version, _, job_id = build_to_read(conn, tenant, dataset, version)
     page = clean.page_rejections(conn, job_id, after, limit + 1)
     next_cursor = encode_cursor(page[limit - 1][:4]) if len(page) > limit else None
     items = [{"source_file": f, "source_row": r, "column": c, "value": v, "reason": reason}

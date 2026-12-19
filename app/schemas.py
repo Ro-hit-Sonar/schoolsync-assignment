@@ -83,3 +83,18 @@ class BuildIn(BaseModel):
     model_config = ConfigDict(strict=True)
 
     version: int
+
+
+class JoinSideIn(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    dataset: str
+    column: Meaning
+    version: int | None = None  # None: the same default as GET /rows
+
+
+class JoinIn(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    left: JoinSideIn
+    right: JoinSideIn
