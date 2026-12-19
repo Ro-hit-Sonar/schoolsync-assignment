@@ -36,6 +36,7 @@ run:      ## start the API on http://localhost:8000
 test: test-own test-public  ## run every test: ours, then the public ones
 
 test-own:  ## run our unit and database tests (the database tests use TEST_DATABASE_URL)
+	@test -n "$$TEST_DATABASE_URL" || { echo "Set TEST_DATABASE_URL to an empty database the tests may reset (see .env.example)."; exit 1; }
 	$(BIN)/pytest tests --ignore=tests/public
 
 # The public tests talk to a running service. This starts a fresh one on a spare port (against

@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings(BaseSettings):
     """Every setting comes from the environment (or a local .env file); nothing secret lives in the repo."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # The project's .env, wherever the service is started from.
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
     database_url: str
     test_database_url: str | None = None

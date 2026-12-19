@@ -38,13 +38,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.middleware("http")(check_tenant) #checks the tenant
     # Added last, so it runs first: every request, even a refused one, gets an id and an access line.
     app.middleware("http")(track_request)
-    errors.install(app) #installs the error handling middleware
+    errors.install(app) #installs the error handlers
     app.include_router(suggestions.router)  # plug in 3 suggestion endpoints
     app.include_router(versions.router) # plug in 2 version endpoints
     app.include_router(builds.router)  # start a build, follow its job
     app.include_router(rows.router)  # read clean rows and rejected values
     app.include_router(joins.router)  # can two clean tables be joined safely?
-#get endpoint at /heathz
+#get endpoint at /healthz
     @app.get("/healthz")
     def healthz(request: Request) -> JSONResponse:
         # Takes its own connection (not get_conn) so a database that is down becomes a 503, not a 500.

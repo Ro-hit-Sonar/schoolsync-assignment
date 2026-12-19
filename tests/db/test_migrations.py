@@ -57,6 +57,7 @@ def test_only_duplicate_id_rejections_have_no_column(conn, dataset):
     with pytest.raises(errors.CheckViolation):
         conn.execute(insert, (job, None, "cannot_convert"))
 
+
 def test_a_row_is_recorded_as_duplicate_id_only_once(conn, dataset):
     vid = insert_version(conn, "green_valley", dataset, 1)
     (job,) = conn.execute(
@@ -65,12 +66,13 @@ def test_a_row_is_recorded_as_duplicate_id_only_once(conn, dataset):
     ).fetchone()
     insert = ("INSERT INTO rejected_values (job_id, raw_id, source_file, source_row, column_name, value, reason) "
               "VALUES (%s, 1, 'f.csv', 1, %s, 'x', %s)")
-       #  The first time is allowed
+    #  The first time is allowed
     conn.execute(insert, (job, None, "duplicate_id"))
 
     #  The same row a second time must be refused
     with pytest.raises(errors.UniqueViolation):
         conn.execute(insert, (job, None, "duplicate_id"))
+
 
 def test_downgrade_then_upgrade_round_trips(alembic_cfg, conn):
     command.downgrade(alembic_cfg, "base")

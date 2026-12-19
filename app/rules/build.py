@@ -9,6 +9,9 @@
 - A missing value is simply empty, so a version whose columns appear in no row still builds.
 
 Uses the same casting functions as the checks, so a check and a build can't disagree about a value.
+One deliberate difference: the id_unique check compares IDs as trimmed text, as the contract defines
+it, while the build compares the typed values it is about to store. For an integer ID, "007" and "7"
+pass the check but are the same student in the clean table, so the build keeps only the first.
 """
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass

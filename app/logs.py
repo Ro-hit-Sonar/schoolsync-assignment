@@ -54,7 +54,7 @@ def configure_logging(level: str = "INFO") -> None:
     for old in [h for h in root.handlers if isinstance(h.formatter, JsonFormatter)]:
         root.removeHandler(old)
     root.addHandler(handler)
-    root.setLevel(level)
+    root.setLevel(level.upper())  # LOG_LEVEL=info works as well as INFO
     # uvicorn sets up its own text handlers; route its messages through ours instead.
     for name in ("uvicorn", "uvicorn.error"):
         server_log = logging.getLogger(name)

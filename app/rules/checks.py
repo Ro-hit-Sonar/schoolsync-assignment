@@ -14,7 +14,9 @@ _LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
 
 
 class _Failures:
-    """A failure count plus the first few failing rows. So after 250,000 rows it might say "count = 125, samples = the first 10 bad rows." The count is always exact, but it never stores more than 10 examples, which keeps memory small."""
+    """A failure count plus the first few failing rows. So after 250,000 rows it might say
+    "count = 125, samples = the first 10 bad rows." The count is always exact, but it never stores
+    more than 10 examples, which keeps memory small."""
 
     def __init__(self) -> None:
         self.count = 0
