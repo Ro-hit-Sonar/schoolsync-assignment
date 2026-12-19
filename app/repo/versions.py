@@ -70,3 +70,16 @@ def get_version(conn: psycopg.Connection, tenant: str, dataset: str, version: in
             "WHERE tenant_id = %s AND dataset = %s AND version = %s",
             (tenant, dataset, version),
         ).fetchone()
+
+
+def version_id(conn: psycopg.Connection, tenant: str, dataset: str, version: int) -> int | None:
+    row = conn.execute(
+        "SELECT id FROM schema_versions WHERE tenant_id = %s AND dataset = %s AND version = %s",
+        (tenant, dataset, version),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def columns_by_id(conn: psycopg.Connection, version_id: int) -> list[Column]:
+    (columns,) = conn.execute("SELECT columns FROM schema_versions WHERE id = %s", (version_id,)).fetchone()
+    return [column_from_json(c) for c in columns]
