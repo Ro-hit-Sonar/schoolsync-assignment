@@ -67,8 +67,22 @@ def test_a_rejected_suggestion_cant_be_approved(conn, gv, dataset):
     res = gv.suggest(dataset, [col("Roll", "student_id", pid=True)])  # no such column in the file
     assert res["decision"] == "rejected"
     r = gv.post(f"/suggestions/{res['suggestion_id']}/approve", {})
-    assert r.status_code == 409
+    assert r.status_code == 409 and r.json()["type"].endswith("cannot_approve_rejected")
     assert r.json()["result"]["decision"] == "rejected"
+    # Even once a new file brings the missing column, the old rejected suggestion stays rejected:
+    # a fresh suggestion must be checked against the data instead.
+    add_rows(conn, "green_valley", dataset, [{"Roll": "9"}], source_file="new.csv")
+    r = gv.post(f"/suggestions/{res['suggestion_id']}/approve", {})
+    assert r.status_code == 409 and r.json()["type"].endswith("cannot_approve_rejected")
+
+
+def test_approval_errors_use_the_suggestion_error_code(conn, gv, dataset):
+    sid = _suggest(conn, gv, dataset)
+    for body in ({"columns": [{"source_name": "Nope", "type": "text"}]},     # unknown column
+                 {"columns": [{"source_name": "Roll_No", "type": "date"}]},  # a date needs a format
+                 {"columns": [{"source_name": "Roll_No", "type": 7}]}):      # wrong JSON type
+        r = gv.post(f"/suggestions/{sid}/approve", body)
+        assert r.status_code == 422 and r.json()["type"].endswith("invalid_suggestion"), r.text
 
 
 def test_an_override_for_an_unknown_column_is_422(conn, gv, dataset):
@@ -98,3 +112,10 @@ def test_a_change_that_needs_a_person_is_approved_by_one(conn, gv, dataset):
     assert (res["decision"], res["change_type"]) == ("needs_review", "column_removed")
     done = gv.post(f"/suggestions/{res['suggestion_id']}/approve", {"approved_by": "tests"}).json()
     assert (done["decision"], done["version"], done["change_type"]) == ("approved", 2, "column_removed")
+
+
+def test_a_misspelt_override_is_422_and_nothing_is_approved(conn, gv, dataset):
+    sid = _suggest(conn, gv, dataset)
+    r = gv.post(f"/suggestions/{sid}/approve", {"columns": [{"source_name": "Roll_No", "Type": "text"}]})
+    assert r.status_code == 422 and "columns[0].Type" in r.json()["detail"]
+    assert gv.get(f"/suggestions/{sid}").json()["decision"] == "needs_review"

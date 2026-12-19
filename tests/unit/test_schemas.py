@@ -3,7 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.rules.model import Column
-from app.schemas import ApprovalIn, SuggestionIn
+from app.schemas import ApprovalIn, JoinIn, SuggestionIn
 
 
 def column(**changes) -> dict:
@@ -59,7 +59,7 @@ def test_design_errors_become_validation_errors():
         SuggestionIn.model_validate(suggestion(columns=[column(type="date")]))
 
 
-def test_unknown_extra_fields_are_ignored():
+def test_unknown_extra_fields_in_a_suggestion_are_ignored():
     s = SuggestionIn.model_validate(suggestion(source="ai-v2", columns=[column(notes="hi")]))
     assert s.dataset == "students"
 
@@ -79,3 +79,39 @@ def test_an_empty_approval_is_valid():
 def test_an_override_with_an_unknown_type_is_refused():
     with pytest.raises(ValidationError):
         ApprovalIn.model_validate({"columns": [{"source_name": "Roll_No", "type": "number"}]})
+
+
+@pytest.mark.parametrize("body", [
+    {"columns": [{"source_name": "Roll_No", "Type": "text"}]},       # "Type" for "type"
+    {"columns": [{"source_name": "Roll_No", "part_of_ID": True}]},
+    {"column": [{"source_name": "Roll_No", "type": "text"}]},        # "column" for "columns"
+    {"approvedby": "Asha"},
+])
+def test_a_misspelt_field_in_an_approval_is_refused_not_ignored(body):
+    # Ignoring it would approve without the change the person meant: Roll_No stays a number.
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        ApprovalIn.model_validate(body)
+
+
+def test_a_whole_column_copied_from_the_suggestion_can_be_sent_back():
+    full = column(type="text", confidence=0.95)
+    assert ApprovalIn.model_validate({"columns": [full]}).overrides() == [
+        {k: v for k, v in full.items() if k != "confidence"}]  # confidence isn't part of a design
+
+
+@pytest.mark.parametrize("body", [
+    suggestion(columns=[column(source_name="Roll\x00No")]),
+    suggestion(columns=[column(empty_values=["A\x00B"])]),
+    suggestion(tenant_id="green\x00valley"),
+])
+def test_a_nul_character_in_a_suggestion_is_refused(body):
+    with pytest.raises(ValidationError, match="NUL"):
+        SuggestionIn.model_validate(body)
+
+
+def test_a_nul_character_in_an_approval_or_join_is_refused():
+    with pytest.raises(ValidationError, match="NUL"):
+        ApprovalIn.model_validate({"approved_by": "Asha\x00"})
+    with pytest.raises(ValidationError, match="NUL"):
+        JoinIn.model_validate({"left": {"dataset": "a\x00", "column": "student_id"},
+                               "right": {"dataset": "b", "column": "student_id"}})

@@ -1,6 +1,7 @@
 """Names from a school's file are data, never SQL. A hostile name must do no harm."""
 import pytest
 
+from app.services.paging import encode_cursor
 from tests.db.helpers import PROBLEM, add_rows, col
 
 HOSTILE = 'marks"; DROP TABLE raw_records; --'
@@ -70,3 +71,39 @@ def test_a_hostile_dataset_name_in_a_suggestion_is_422(gv):
 def test_a_hostile_school_group_in_the_path_is_404(gv):
     r = gv.client.get("/v1/tenants/green_valley' OR '1'='1/datasets/students/versions", headers=gv.headers)
     assert r.status_code == 404 and r.headers["content-type"].startswith(PROBLEM)
+
+
+NUL_DATASET = "a%00b"  # a NUL character, percent-encoded in the URL
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", f"/datasets/{NUL_DATASET}/versions", None),
+    ("GET", f"/datasets/{NUL_DATASET}/versions/1", None),
+    ("POST", f"/datasets/{NUL_DATASET}/builds", {"version": 1}),
+    ("GET", f"/datasets/{NUL_DATASET}/rows", None),
+    ("GET", f"/datasets/{NUL_DATASET}/rejected?version=1", None),
+    ("GET", "/suggestions/a%00b", None),
+])
+def test_a_nul_character_in_the_path_is_404_not_500(gv, method, path, body):
+    r = gv.client.request(method, gv.base + path, headers=gv.headers, json=body)
+    assert r.status_code == 404 and r.headers["content-type"].startswith(PROBLEM)
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/suggestions", {"dataset": "students", "columns": [col("Roll\x00No", "other")]}),
+    ("/suggestions", {"dataset": "students", "columns": [col("Roll_No", "other", empty_values=["\x00"])]}),
+    ("/joins/check", {"left": {"dataset": "a\x00b", "column": "student_id"},
+                      "right": {"dataset": "b", "column": "student_id"}}),
+])
+def test_a_nul_character_in_a_body_is_422_not_500(gv, path, body):
+    r = gv.post(path, body)
+    assert r.status_code == 422 and r.headers["content-type"].startswith(PROBLEM)
+    assert "NUL" in r.json()["detail"]
+
+
+def test_a_nul_character_in_a_cursor_is_422_not_500(conn, gv, dataset):
+    add_rows(conn, "green_valley", dataset, [{"Code": "A"}])
+    version = gv.suggest(dataset, [col("Code", "student_id", pid=True)])["version"]
+    gv.build(dataset, version)
+    r = gv.get(f"/datasets/{dataset}/rows", params={"cursor": encode_cursor(("a\x00", 1, 1))})
+    assert r.status_code == 422 and r.headers["content-type"].startswith(PROBLEM)

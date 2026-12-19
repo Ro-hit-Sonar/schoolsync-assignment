@@ -104,7 +104,8 @@ def test_invalid_suggestions_are_422_problems(gv, body):
     assert r.status_code == 422
     assert r.headers["content-type"].startswith(PROBLEM)
     problem = r.json()
-    assert problem["type"].endswith("invalid_request") and problem["detail"]
+    assert problem["type"].endswith("invalid_suggestion") and problem["detail"]  # the contract's code
+    assert "Value error" not in problem["detail"]  # our own words, not the library's prefix
 
 
 def test_a_body_that_is_not_json_is_422(client, gv):

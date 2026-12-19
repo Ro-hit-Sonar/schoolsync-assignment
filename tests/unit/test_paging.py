@@ -20,6 +20,7 @@ def test_a_cursor_round_trips(key, shape):
     "", "not base64!", "%%%", encode_cursor(("f.csv", 1)), encode_cursor(("f.csv", "1", 2)),
     encode_cursor(("f.csv", True, 2)), encode_cursor((1, 1, 1)), encode_cursor(("f.csv", 1, 1.5)),
     "e30",  # {} in base64
+    encode_cursor(("f\x00.csv", 1, 1)),  # a NUL can't be in a file name we stored
 ])
 def test_anything_else_is_an_invalid_cursor(cursor):
     with pytest.raises(InvalidCursor):

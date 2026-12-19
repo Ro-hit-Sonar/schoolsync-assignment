@@ -8,7 +8,7 @@ import uuid
 
 import psycopg
 
-from app.errors import ProblemError, not_found
+from app.errors import INVALID_SUGGESTION, ProblemError, not_found
 from app.repo import raw
 from app.repo import suggestions as suggestion_repo
 from app.repo import versions as version_repo
@@ -56,7 +56,7 @@ def _version_number(latest: dict | None, columns: list[Column]) -> tuple[int, bo
 
 def create_suggestion(conn: psycopg.Connection, tenant: str, body: SuggestionIn) -> dict:
     if body.tenant_id is not None and body.tenant_id != tenant:
-        raise ProblemError(422, "invalid_request",
+        raise ProblemError(422, INVALID_SUGGESTION,
                            f"tenant_id {body.tenant_id!r} doesn't match the school group in the path.")
     if not raw.dataset_exists(conn, tenant, body.dataset):
         raise ProblemError(404, "not_found", f"There are no raw rows for dataset {body.dataset!r}.")
@@ -85,11 +85,16 @@ def create_suggestion(conn: psycopg.Connection, tenant: str, body: SuggestionIn)
     return _result(suggestion_id, body.dataset, decision, version, change, checks_json)
 
 
+def _stored_result(s: dict) -> dict:
+    """A suggestion row from the database, as a SuggestionResult."""
+    return _result(s["id"], s["dataset"], s["decision"], s["version"], s["change_type"], s["checks"])
+
+
 def get_suggestion(conn: psycopg.Connection, tenant: str, suggestion_id: str) -> dict:
     s = suggestion_repo.get(conn, tenant, _parse_id(suggestion_id))
     if s is None:
         raise not_found()
-    return _result(s["id"], s["dataset"], s["decision"], s["version"], s["change_type"], s["checks"])
+    return _stored_result(s)
 
 
 def approve(conn: psycopg.Connection, tenant: str, suggestion_id: str, body: ApprovalIn) -> dict:
@@ -99,14 +104,20 @@ def approve(conn: psycopg.Connection, tenant: str, suggestion_id: str, body: App
         raise not_found()
     if s["decision"] == "approved":
         raise ProblemError(409, "already_approved", "This suggestion is already approved.")
+    if s["decision"] == "rejected":
+        # Approval is for a suggestion that needs a person. A rejected one names a column the data
+        # doesn't have: approving it later, after new rows arrive, would skip checking it afresh.
+        raise ProblemError(409, "cannot_approve_rejected", "This suggestion was rejected because a column "
+                           "is missing from the data. Send a corrected suggestion instead.",
+                           result=_stored_result(s))
 
     try:
         columns = merge_overrides([column_from_json(c) for c in s["columns"]], body.overrides())
     except ValueError as e:
-        raise ProblemError(422, "invalid_request", str(e)) from None
+        raise ProblemError(422, INVALID_SUGGESTION, str(e)) from None
     errors = design_errors(columns)
     if errors:
-        raise ProblemError(422, "invalid_request", "; ".join(errors))
+        raise ProblemError(422, INVALID_SUGGESTION, "; ".join(errors))
 
     dataset = s["dataset"]
     checks = run_checks(columns, raw.iter_rows(conn, tenant, dataset))

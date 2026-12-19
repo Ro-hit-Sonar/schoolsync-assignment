@@ -34,7 +34,7 @@ def tenant_for_key(given: str, keys: dict[str, str]) -> str | None:
 #middleware to check the tenant
 async def check_tenant(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/v1/"):
+    if path != "/v1" and not path.startswith("/v1/"):
         return await call_next(request)  # /healthz and /docs need no key
 
     tenant = tenant_for_key(request.headers.get("x-api-key", ""), request.app.state.api_keys)
@@ -44,7 +44,8 @@ async def check_tenant(request: Request, call_next):
 
     request.state.caller = tenant  # whose key this is, for the access log, even if the path is refused
     parts = path.split("/")  # ['', 'v1', 'tenants', '<tenant>', ...]
-    if len(parts) < 4 or parts[2] != "tenants" or parts[3] != tenant:
+    # A NUL can't name anything we store (Postgres refuses it), so such a path can't exist.
+    if len(parts) < 4 or parts[2] != "tenants" or parts[3] != tenant or "\x00" in path:
         e = not_found() #returns a 404 error
         return problem_response(e.status, e.code, e.detail)
 

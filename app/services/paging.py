@@ -32,4 +32,6 @@ def decode_cursor(cursor: str, shape: tuple) -> tuple:
         # bool is a kind of int in Python, but true is not a row number
         if isinstance(value, bool) or not isinstance(value, expected):
             raise InvalidCursor(cursor)
+        if isinstance(value, str) and "\x00" in value:  # we never hand out such a cursor
+            raise InvalidCursor(cursor)
     return tuple(key)

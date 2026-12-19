@@ -5,6 +5,7 @@
 """
 import logging
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,6 +16,7 @@ from app.logs import request_id_var
 log = logging.getLogger("schoolsync")
 
 PROBLEM_JSON = "application/problem+json"
+INVALID_SUGGESTION = "invalid_suggestion"  # the 422 code for suggestions and approvals
 TITLES = {
     401: "Unauthorized",
     404: "Not found",
@@ -22,6 +24,7 @@ TITLES = {
     409: "Conflict",
     422: "Invalid request",
     500: "Internal error",
+    503: "Not ready",
 }
 
 
@@ -62,11 +65,21 @@ async def _problem(request: Request, exc: ProblemError) -> JSONResponse:
     return problem_response(exc.status, exc.code, exc.detail, **exc.extra)
 
 
+def _message(error: dict) -> str:
+    # Our own rules (a ValueError in a validator) arrive as "Value error, <our message>": keep ours.
+    if error["type"] == "value_error" and "error" in error.get("ctx", {}):
+        return str(error["ctx"]["error"])
+    return error["msg"]
+
+
 async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
     # Field and message only: echoing the input back could repeat a huge or sensitive value.
-    errors = [{"field": _field(tuple(e["loc"])), "message": e["msg"]} for e in exc.errors()]
+    errors = [{"field": _field(tuple(e["loc"])), "message": _message(e)} for e in exc.errors()]
     detail = "; ".join(f"{e['field']}: {e['message']}" for e in errors)
-    return problem_response(422, "invalid_request", detail, errors=errors)
+    # The contract names invalid_suggestion as the code for a bad suggestion (or approval of one).
+    route = request.scope.get("route")
+    code = INVALID_SUGGESTION if "suggestions" in getattr(route, "tags", []) else "invalid_request"
+    return problem_response(422, code, detail, errors=errors)
 
 
 async def _http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -87,7 +100,25 @@ async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
     return internal_error(request_id_var.get())
 
 
+async def _unstorable(request: Request, exc: psycopg.DataError) -> JSONResponse:
+    # A value Postgres refused (e.g. one we didn't think to validate). The request is at fault,
+    # not the service, so it's a 422; logged so we can add the missing validation.
+    log.warning("database refused a value on %s %s: %s", request.method, request.url.path, exc)
+    return problem_response(422, "invalid_request", "The request contains a value the database can't store.")
+
+
+async def _missing_table(request: Request, exc: psycopg.errors.UndefinedTable) -> JSONResponse:
+    # raw_records belongs to the seed loader, so it doesn't exist until `make seed` has run.
+    if "raw_records" in str(exc):
+        return problem_response(503, "not_ready", "Raw data isn't loaded yet. Run make seed, then try again.",
+                                headers={"Retry-After": "60"})
+    log.error("a table is missing on %s %s", request.method, request.url.path, exc_info=exc)
+    return internal_error(request_id_var.get())  # one of our own tables: run make migrate
+
+
 def install(app: FastAPI) -> None:
+    app.add_exception_handler(psycopg.errors.UndefinedTable, _missing_table)
+    app.add_exception_handler(psycopg.DataError, _unstorable)
     app.add_exception_handler(ProblemError, _problem)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(StarletteHTTPException, _http)
