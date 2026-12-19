@@ -61,8 +61,9 @@ def test_a_500_gives_an_id_to_quote_and_keeps_the_details_in_the_log(gv, log_lin
     body = r.json()
     assert body["request_id"] == request_id and request_id in body["detail"]
     assert "hunter2" not in r.text and "Traceback" not in r.text
-    error = [line for line in log_lines if line["level"] == "ERROR"]
-    assert len(error) == 1 and error[0]["request_id"] == request_id and error[0]["tenant"] == "green_valley"
+    # Only this request's lines: the build worker may log on its own thread at the same time.
+    error = [line for line in log_lines if line["level"] == "ERROR" and line.get("request_id") == request_id]
+    assert len(error) == 1 and error[0]["tenant"] == "green_valley"
     assert "hunter2" in error[0]["exception"] and "Traceback" in error[0]["exception"]
     assert access_line(log_lines, request_id)["status"] == 500
 

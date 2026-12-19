@@ -40,6 +40,8 @@ def alembic_cfg(test_db_url: str) -> Config:
     cfg = Config(str(ROOT / "alembic.ini"))
     # Config values are %-interpolated, so a literal % in the URL (e.g. an encoded password) must be doubled.
     cfg.set_main_option("sqlalchemy.url", test_db_url.replace("%", "%%"))
+    # Don't let alembic.ini's logging settings replace the app's in the middle of the test run.
+    cfg.attributes["configure_logger"] = False
     return cfg
 
 

@@ -1,12 +1,15 @@
-"""Alembic entry point ( connects alembic to our db and tells it how to execute migrations). Migrations are plain SQL (op.execute), so there is no model metadata to compare."""
+"""Alembic entry point (connects alembic to our db and tells it how to execute migrations).
+
+Migrations are plain SQL (op.execute), so there is no model metadata to compare."""
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import create_engine, pool
 
 config = context.config
-if config.config_file_name:
-    # Keep loggers that already exist (the app's): the tests run migrations in the same process.
+# `make migrate` sets up logging from alembic.ini. The tests run migrations inside their own process
+# and turn this off (configure_logger=False), so the app's JSON logging is left exactly as it was.
+if config.config_file_name and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 
