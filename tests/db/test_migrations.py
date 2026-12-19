@@ -50,8 +50,8 @@ def test_only_duplicate_id_rejections_have_no_column(conn, dataset):
         "INSERT INTO build_jobs (tenant_id, dataset, version_id) VALUES ('green_valley', %s, %s) RETURNING id",
         (dataset, vid),
     ).fetchone()
-    insert = ("INSERT INTO rejected_values (job_id, source_file, source_row, column_name, value, reason) "
-              "VALUES (%s, 'f.csv', 1, %s, 'x', %s)")
+    insert = ("INSERT INTO rejected_values (job_id, raw_id, source_file, source_row, column_name, value, reason) "
+              "VALUES (%s, 1, 'f.csv', 1, %s, 'x', %s)")
     conn.execute(insert, (job, None, "duplicate_id"))
     conn.execute(insert, (job, "Marks", "cannot_convert"))
     with pytest.raises(errors.CheckViolation):
@@ -63,8 +63,8 @@ def test_a_row_is_recorded_as_duplicate_id_only_once(conn, dataset):
         "INSERT INTO build_jobs (tenant_id, dataset, version_id) VALUES ('green_valley', %s, %s) RETURNING id",
         (dataset, vid),
     ).fetchone()
-    insert = ("INSERT INTO rejected_values (job_id, source_file, source_row, column_name, value, reason) "
-              "VALUES (%s, 'f.csv', 1, %s, 'x', %s)")
+    insert = ("INSERT INTO rejected_values (job_id, raw_id, source_file, source_row, column_name, value, reason) "
+              "VALUES (%s, 1, 'f.csv', 1, %s, 'x', %s)")
        #  The first time is allowed
     conn.execute(insert, (job, None, "duplicate_id"))
 
@@ -77,3 +77,16 @@ def test_downgrade_then_upgrade_round_trips(alembic_cfg, conn):
     assert not TABLES & table_names(conn)
     command.upgrade(alembic_cfg, "head")
     assert TABLES <= table_names(conn)
+
+
+def test_two_raw_rows_with_the_same_file_and_row_can_both_be_rejected(conn, dataset):
+    # raw_records has no unique (file, row): the same file can arrive twice. raw_id tells them apart.
+    vid = insert_version(conn, "green_valley", dataset, 1)
+    (job,) = conn.execute(
+        "INSERT INTO build_jobs (tenant_id, dataset, version_id) VALUES ('green_valley', %s, %s) RETURNING id",
+        (dataset, vid),
+    ).fetchone()
+    insert = ("INSERT INTO rejected_values (job_id, raw_id, source_file, source_row, column_name, value, reason) "
+              "VALUES (%s, %s, 'f.csv', 1, 'Marks', 'x', 'cannot_convert')")
+    conn.execute(insert, (job, 1))
+    conn.execute(insert, (job, 2))
