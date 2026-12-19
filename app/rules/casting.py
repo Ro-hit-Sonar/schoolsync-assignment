@@ -20,7 +20,8 @@ def is_empty(raw: object, empty_values: Iterable[str] = ()) -> bool:
     return text == "" or text in {v.strip() for v in empty_values}
 
 
-# [0-9], not \d: \d also matches digits from other scripts, such as "١٢" and we r to notify to take the text as it is.
+# [0-9], not \d: \d also matches digits from other scripts, such as "١٢", and we take the text exactly
+# as the contract means it: ASCII digits only.
 _INTEGER = re.compile(r"[+-]?[0-9]+")
 # Spelled out so Decimal() never sees "NaN", "Infinity" or "1e5", which it would accept.
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)")
@@ -52,15 +53,27 @@ SWAPPED_FORMAT = {
 }
 
 
+# Postgres numeric holds up to 131,072 digits before the point and 16,383 after. A longer value
+# can't be stored, so it can't convert: the check and the build both say so, instead of crashing.
+_MAX_WHOLE_DIGITS = 131072
+_MAX_FRACTION_DIGITS = 16383
+
+
 def cast_integer(text: str) -> int:
     if not _INTEGER.fullmatch(text):
         raise CastError(f"not an integer: {text!r}")
-    return int(text)
+    try:
+        return int(text)
+    except ValueError:  # Python refuses to read more than 4,300 digits (a guard against slow parsing)
+        raise CastError(f"too many digits for an integer: {len(text)}") from None
 
 
 def cast_decimal(text: str) -> Decimal:
     if not _DECIMAL.fullmatch(text):
         raise CastError(f"not a decimal: {text!r}")
+    whole, _, fraction = text.lstrip("+-").partition(".")
+    if len(whole) > _MAX_WHOLE_DIGITS or len(fraction) > _MAX_FRACTION_DIGITS:
+        raise CastError(f"too many digits for a decimal: {len(text)}")
     return Decimal(text)
 
 

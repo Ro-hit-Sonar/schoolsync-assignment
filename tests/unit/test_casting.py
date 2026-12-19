@@ -4,6 +4,8 @@ from decimal import Decimal
 import pytest
 
 from app.rules.casting import CastError, cast, is_empty
+from app.rules.checks import run_checks
+from tests.unit.helpers import col, rows
 
 
 @pytest.mark.parametrize("raw, empty_values, expected", [
@@ -116,3 +118,19 @@ def test_unknown_type_is_a_programming_error():
     # Not a CastError: request validation stops unknown types long before this point.
     with pytest.raises(ValueError):
         cast("1", "number")
+
+
+@pytest.mark.parametrize("raw, type_", [
+    ("1" * 5000, "integer"),                 # more digits than Python will read as an int
+    ("1" * 131073, "decimal"),               # more whole digits than Postgres numeric can hold
+    ("0." + "1" * 16384, "decimal"),         # more fraction digits than it can hold
+])
+def test_a_number_too_long_to_store_does_not_convert(raw, type_):
+    with pytest.raises(CastError):
+        cast(raw, type_)
+
+
+def test_a_number_too_long_to_store_is_a_failed_value_not_a_crash():
+    data = [{"N": str(i)} for i in range(1, 1000)] + [{"N": "9" * 5000}]
+    (cast_check,) = [c for c in run_checks([col("N", "integer", empty=True)], rows(*data)) if c.check == "type_cast"]
+    assert (cast_check.failed, cast_check.passed) == (1, True)  # 1 in 1,000: within the limit
