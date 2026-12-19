@@ -37,13 +37,17 @@ def claim_next(conn: psycopg.Connection) -> dict | None:
     """Take the oldest queued job, or None.
 
     SKIP LOCKED: two workers asking at once get different jobs instead of waiting for each other.
-    The job lock is taken before the claim commits, so nobody ever sees it running without an owner.
+    A job whose version is already being built waits its turn in the queue, so it can't tie up a
+    worker thread waiting on that build. The job lock is taken before the claim commits, so nobody
+    ever sees a job running without an owner.
     """
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         job = cur.execute(
             "UPDATE build_jobs SET status = 'running', started_at = now() "
-            "WHERE id = (SELECT id FROM build_jobs WHERE status = 'queued' "
-            "            ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) "
+            "WHERE id = (SELECT q.id FROM build_jobs q WHERE q.status = 'queued' "
+            "            AND NOT EXISTS (SELECT 1 FROM build_jobs r "
+            "                            WHERE r.version_id = q.version_id AND r.status = 'running') "
+            "            ORDER BY q.created_at FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING id, tenant_id, dataset, version_id"
         ).fetchone()
         if job:

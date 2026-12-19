@@ -6,6 +6,7 @@ separate processes (or a real queue such as SQS), scaled apart from the API. See
 """
 import logging
 import threading
+import time
 
 from psycopg_pool import ConnectionPool
 
@@ -19,12 +20,16 @@ CONNECT_TIMEOUT = 2.0
 
 
 class BuildWorker:
-    def __init__(self, pool: ConnectionPool, threads: int = 2, poll_seconds: float = 1.0):
+    def __init__(self, pool: ConnectionPool, threads: int = 2, poll_seconds: float = 1.0,
+                 requeue_seconds: float = 30.0):
         self.pool = pool
         self.poll_seconds = poll_seconds
+        self.requeue_seconds = requeue_seconds
         self._wake = threading.Event()
         self._stopping = threading.Event()
-        # The first thread also requeues abandoned jobs once, so starting never waits for the database.
+        # The first thread also looks for abandoned jobs: at once (so starting never waits for the
+        # database) and then every requeue_seconds, so a build whose connection died mid-way is
+        # picked up again without restarting the service.
         self._threads = [threading.Thread(target=self._run, args=(i == 0,), name=f"build-worker-{i}", daemon=True)
                          for i in range(threads)]
 
@@ -44,9 +49,11 @@ class BuildWorker:
             t.join()
 
     def _run(self, requeue: bool) -> None:
-        if requeue:
-            self._requeue_abandoned()
+        next_requeue = time.monotonic() if requeue else float("inf")
         while not self._stopping.is_set():
+            if time.monotonic() >= next_requeue:
+                self._requeue_abandoned()
+                next_requeue = time.monotonic() + self.requeue_seconds
             try:
                 if self._work_one():
                     continue  # there may be more queued: look again straight away

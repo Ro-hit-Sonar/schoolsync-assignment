@@ -1,12 +1,15 @@
 """POST /builds and GET /jobs: background builds, their counts, and what a rebuild leaves behind."""
+import time
 import uuid
 
 import psycopg
 import pytest
 
+from app.db import create_pool
 from app.repo import clean, jobs
 from app.services import builds as service
-from tests.db.helpers import add_rows, col, insert_version
+from app.worker import BuildWorker
+from tests.db.helpers import add_rows, col
 
 CODE = col("Code", "student_id", pid=True)
 MARKS = col("Marks", "marks", "integer", empty=True)
@@ -123,19 +126,71 @@ def test_a_failed_build_is_reported_and_leaves_nothing_behind(conn, gv, dataset,
     assert table_exists(conn, good["job_id"])
 
 
-def test_a_running_job_whose_worker_died_is_queued_again(conn, test_db_url, dataset):
-    vid = insert_version(conn, "green_valley", dataset, 1)
-    insert = ("INSERT INTO build_jobs (tenant_id, dataset, version_id, status) "
-              "VALUES ('green_valley', %s, %s, 'running') RETURNING id")
-    (abandoned,) = conn.execute(insert, (dataset, vid)).fetchone()
-    (alive,) = conn.execute(insert, (dataset, vid)).fetchone()
+def built_version_id(conn, gv, dataset) -> int:
+    """A real, approved version (so a job for it builds cleanly if a worker picks it up)."""
+    add_rows(conn, "green_valley", dataset, marks_rows(5))
+    v = saved(gv, dataset, [CODE, MARKS])
+    return conn.execute("SELECT id FROM schema_versions WHERE tenant_id = 'green_valley' AND dataset = %s "
+                        "AND version = %s", (dataset, v)).fetchone()[0]
+
+
+RUNNING = ("INSERT INTO build_jobs (tenant_id, dataset, version_id, status) "
+           "VALUES ('green_valley', %s, %s, %s) RETURNING id")
+
+
+def hold_job_lock(conn, job_id) -> None:
+    """Act as a live worker that owns this job."""
+    conn.execute("SELECT pg_advisory_lock(hashtext('build_job'), hashtext(%s::text))", (job_id,))
+
+
+def test_a_running_job_whose_worker_died_is_queued_again(conn, gv, test_db_url, dataset):
+    vid = built_version_id(conn, gv, dataset)
+    (abandoned,) = conn.execute(RUNNING, (dataset, vid, "running")).fetchone()
+    (alive,) = conn.execute(RUNNING, (dataset, vid, "running")).fetchone()
     with psycopg.connect(test_db_url, autocommit=True) as owner:
-        owner.execute("SELECT pg_advisory_lock(hashtext('build_job'), hashtext(%s::text))", (alive,))
+        hold_job_lock(owner, alive)
         with psycopg.connect(test_db_url, autocommit=True) as other:
             requeued = jobs.requeue_abandoned(other)
-    assert abandoned in requeued and alive not in requeued
-    statuses = dict(conn.execute("SELECT id, status FROM build_jobs WHERE id IN (%s, %s)", (abandoned, alive)))
-    assert statuses[alive] == "running"
+        assert abandoned in requeued and alive not in requeued
+        assert conn.execute("SELECT status FROM build_jobs WHERE id = %s", (alive,)).fetchone()[0] == "running"
+        conn.execute("UPDATE build_jobs SET status = 'failed' WHERE id = %s", (alive,))  # leave nothing behind
+
+
+def test_an_abandoned_job_is_picked_up_again_without_a_restart(conn, gv, test_db_url, dataset):
+    vid = built_version_id(conn, gv, dataset)
+    pool = create_pool(test_db_url, min_size=1, max_size=2)  # the app's own pool settings
+    pool.open()
+    worker = BuildWorker(pool, threads=1, poll_seconds=0.05, requeue_seconds=0.2)
+    worker.start()
+    try:
+        time.sleep(0.3)  # past the requeue it does at start: this one must come from the periodic look
+        (job_id,) = conn.execute(RUNNING, (dataset, vid, "running")).fetchone()  # its worker "died"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = conn.execute("SELECT status FROM build_jobs WHERE id = %s", (job_id,)).fetchone()[0]
+            if status == "succeeded":
+                break
+            time.sleep(0.1)
+        assert status == "succeeded"
+    finally:
+        worker.stop()
+        pool.close()
+
+
+def test_a_second_build_of_a_version_waits_in_the_queue_while_the_first_runs(conn, gv, test_db_url, dataset):
+    vid = built_version_id(conn, gv, dataset)
+    (running,) = conn.execute(RUNNING, (dataset, vid, "running")).fetchone()
+    with psycopg.connect(test_db_url, autocommit=True) as owner:
+        hold_job_lock(owner, running)  # a live worker is building this version
+        (queued,) = conn.execute(RUNNING, (dataset, vid, "queued")).fetchone()
+        with psycopg.connect(test_db_url, autocommit=True) as worker_conn:
+            claimed = jobs.claim_next(worker_conn)
+            assert claimed is None or claimed["id"] != queued  # not ours: it waits its turn
+            if claimed:  # someone else's job: hand it back untouched
+                worker_conn.execute("UPDATE build_jobs SET status = 'queued' WHERE id = %s", (claimed["id"],))
+                jobs.release(worker_conn, claimed["id"])
+        assert conn.execute("SELECT status FROM build_jobs WHERE id = %s", (queued,)).fetchone()[0] == "queued"
+        conn.execute("UPDATE build_jobs SET status = 'failed' WHERE id IN (%s, %s)", (running, queued))
 
 
 def test_build_log_lines_name_their_job_and_school_group(conn, gv, dataset, log_lines):
