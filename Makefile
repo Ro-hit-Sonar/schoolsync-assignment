@@ -16,7 +16,7 @@ HOST ?= 127.0.0.1
 PORT ?= 8000
 TEST_API_PORT ?= 8001
 
-.PHONY: setup migrate seed run test test-public
+.PHONY: setup migrate seed run test test-own test-public
 
 setup:    ## create a virtual environment and install dependencies
 	@test -n "$(PYTHON)" || { echo "Python 3.11+ not found. Install it or pass PYTHON=/path/to/python3.11"; exit 1; }
@@ -33,7 +33,9 @@ seed:     ## load the raw rows
 run:      ## start the API on http://localhost:8000
 	$(BIN)/uvicorn app.main:app --host $(HOST) --port $(PORT)
 
-test:     ## run our unit and database tests (the database tests use TEST_DATABASE_URL)
+test: test-own test-public  ## run every test: ours, then the public ones
+
+test-own:  ## run our unit and database tests (the database tests use TEST_DATABASE_URL)
 	$(BIN)/pytest tests --ignore=tests/public
 
 # The public tests talk to a running service. This starts a fresh one on a spare port (against
