@@ -173,3 +173,17 @@ def test_another_groups_dataset_is_not_there(conn, gv, sr):
     side = {"dataset": theirs, "column": "student_id"}
     join(gv, side, side, expect=404)       # Green Valley can't reach Sunrise's table by its name
     assert join(sr, side, side)["kind"] == "one_to_one"  # Sunrise can
+
+
+def test_a_bad_column_or_type_is_422_even_before_the_version_is_built(conn, gv, school):
+    students, _ = school
+    unbuilt = ds("unbuilt")
+    add_rows(conn, "green_valley", unbuilt, [{"N": "1"}])
+    v = gv.suggest(unbuilt, [col("N", "class_strength", "integer", pid=True)])["version"]
+    right = {"dataset": students, "column": "student_id"}
+    body = join(gv, {"dataset": unbuilt, "column": "house", "version": v}, right, expect=422)
+    assert "no column with meaning 'house'" in body["detail"]  # a mistake in the request comes first
+    join(gv, {"dataset": unbuilt, "column": "class_strength", "version": v}, right, expect=422)  # integer vs text
+    same_type = {"dataset": unbuilt, "column": "class_strength", "version": v}
+    body = join(gv, same_type, same_type, expect=409)  # a sensible request: only the build is missing
+    assert f"/v1/tenants/green_valley/datasets/{unbuilt}/builds" in body["detail"]

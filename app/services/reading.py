@@ -18,13 +18,30 @@ def _dataset_known(conn: psycopg.Connection, tenant: str, dataset: str) -> bool:
     return raw.dataset_exists(conn, tenant, dataset) or bool(version_repo.list_versions(conn, tenant, dataset))
 
 
-def _not_built(dataset: str, what: str) -> ProblemError:
-    return ProblemError(409, "not_built", f"{what} of dataset {dataset!r} has no completed build yet. "
-                        f"Start one with POST /datasets/{dataset}/builds, then try again once the job succeeds.")
+def not_built(tenant: str, dataset: str, what: str) -> ProblemError:
+    return ProblemError(409, "not_built", f"{what} of dataset {dataset!r} has no completed build yet. Start one "
+                        f"with POST /v1/tenants/{tenant}/datasets/{dataset}/builds, then try again once the job "
+                        "succeeds.")
+
+
+def find_version(conn: psycopg.Connection, tenant: str, dataset: str, version: int) -> int:
+    """The id of a version asked for by number; 404 if the dataset has no such version."""
+    version_id = version_repo.version_id(conn, tenant, dataset, version)
+    if version_id is None:
+        raise ProblemError(404, "not_found", f"Dataset {dataset!r} has no version {version}.")
+    return version_id
+
+
+def current_build(conn: psycopg.Connection, tenant: str, dataset: str, version: int, version_id: int) -> uuid.UUID:
+    """The job id of the version's completed build; 409 not_built if it has none."""
+    job_id = clean.current_job(conn, version_id)
+    if job_id is None:
+        raise not_built(tenant, dataset, f"Version {version}")
+    return job_id
 
 
 def build_to_read(conn: psycopg.Connection, tenant: str, dataset: str, version: int | None
-                   ) -> tuple[int, int, uuid.UUID]:
+                  ) -> tuple[int, int, uuid.UUID]:
     """(version, version id, job id) of the build to read: the version asked for, or else the
     highest version that has a completed build."""
     if version is None:
@@ -33,14 +50,9 @@ def build_to_read(conn: psycopg.Connection, tenant: str, dataset: str, version: 
             return found
         if not _dataset_known(conn, tenant, dataset):
             raise ProblemError(404, "not_found", f"There is no dataset {dataset!r}.")
-        raise _not_built(dataset, "No version")
-    version_id = version_repo.version_id(conn, tenant, dataset, version)
-    if version_id is None:
-        raise ProblemError(404, "not_found", f"Dataset {dataset!r} has no version {version}.")
-    job_id = clean.current_job(conn, version_id)
-    if job_id is None:
-        raise _not_built(dataset, f"Version {version}")
-    return version, version_id, job_id
+        raise not_built(tenant, dataset, "No version")
+    version_id = find_version(conn, tenant, dataset, version)
+    return version, version_id, current_build(conn, tenant, dataset, version, version_id)
 
 
 def _after(cursor: str | None, shape: tuple) -> tuple | None:

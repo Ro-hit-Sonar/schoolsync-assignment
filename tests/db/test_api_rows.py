@@ -94,7 +94,7 @@ def test_a_version_without_a_completed_build_is_409_not_built(conn, gv, dataset)
     for params in ({"version": v}, {}):
         r = gv.get(f"/datasets/{dataset}/rows", params=params)
         assert r.status_code == 409 and r.json()["type"].endswith("not_built")
-        assert "POST /datasets/" in r.json()["detail"]  # says what to do next
+        assert f"POST /v1/tenants/green_valley/datasets/{dataset}/builds" in r.json()["detail"]  # what to do next
 
 
 def test_an_unknown_dataset_or_version_is_404(conn, gv, dataset):
