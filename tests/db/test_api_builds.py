@@ -136,3 +136,24 @@ def test_a_running_job_whose_worker_died_is_queued_again(conn, test_db_url, data
     assert abandoned in requeued and alive not in requeued
     statuses = dict(conn.execute("SELECT id, status FROM build_jobs WHERE id IN (%s, %s)", (abandoned, alive)))
     assert statuses[alive] == "running"
+
+
+def test_build_log_lines_name_their_job_and_school_group(conn, gv, dataset, log_lines):
+    add_rows(conn, "green_valley", dataset, marks_rows(1000, bad={3}))
+    job = gv.build(dataset, saved(gv, dataset, [CODE, MARKS]))
+    finished = [line for line in log_lines if line["message"] == "build finished"]
+    assert len(finished) == 1
+    line = finished[0]
+    assert (line["job_id"], line["tenant"], line["dataset"]) == (job["job_id"], "green_valley", dataset)
+    assert (line["rows_received"], line["rows_loaded"], line["rows_rejected"]) == (1000, 999, 1)
+    assert line["seconds"] >= 0 and "request_id" not in line  # the worker isn't inside a request
+
+
+def test_the_build_request_and_its_job_are_linked_in_the_logs(conn, gv, log_lines, dataset):
+    add_rows(conn, "green_valley", dataset, [{"Code": "A"}])
+    version = gv.suggest(dataset, [col("Code", "student_id", pid=True)])["version"]
+    r = gv.post(f"/datasets/{dataset}/builds", {"version": version})
+    queued = [line for line in log_lines if line["message"] == "build queued"]
+    assert len(queued) == 1
+    assert queued[0]["request_id"] == r.headers["X-Request-ID"] and queued[0]["tenant"] == "green_valley"
+    assert queued[0]["job_id"] == r.json()["job_id"]  # ties the request to the build it started

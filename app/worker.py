@@ -63,7 +63,7 @@ class BuildWorker:
             log.exception("could not requeue abandoned builds")
             return
         if requeued:
-            log.warning("requeued %d build(s) whose worker had stopped: %s", len(requeued), requeued)
+            log.warning("requeued builds whose worker had stopped", extra={"job_ids": [str(j) for j in requeued]})
 
     def _work_one(self) -> bool:
         with self.pool.connection(timeout=CONNECT_TIMEOUT) as conn:

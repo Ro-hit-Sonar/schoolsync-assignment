@@ -12,6 +12,7 @@ from contextlib import closing
 import psycopg
 
 from app.errors import ProblemError, not_found
+from app.logs import job_id_var, tenant_var
 from app.repo import clean, jobs, raw
 from app.repo import versions as version_repo
 from app.rules.build import build_rows
@@ -35,7 +36,10 @@ def start_build(conn: psycopg.Connection, tenant: str, dataset: str, version: in
     version_id = version_repo.version_id(conn, tenant, dataset, version)
     if version_id is None:
         raise ProblemError(404, "not_found", f"Dataset {dataset!r} has no version {version}.")
-    return {"job_id": str(jobs.create(conn, tenant, dataset, version_id))}
+    job_id = jobs.create(conn, tenant, dataset, version_id)
+    # Written during the request, so this line ties the request id to the job id.
+    log.info("build queued", extra={"job_id": str(job_id), "dataset": dataset, "version": version})
+    return {"job_id": str(job_id)}
 
 
 def get_job(conn: psycopg.Connection, tenant: str, job_id: str) -> dict:
@@ -82,16 +86,22 @@ def run_build(conn: psycopg.Connection, job: dict) -> None:
         clean.drop_old_builds(conn, version_id, keep={job_id} | ({replaced} if replaced else set()))
         jobs.mark_succeeded(conn, job_id, received, loaded, rejected)
 
-    log.info("build %s of %s/%s: %d received, %d loaded, %d rejected in %.1fs", job_id, job["tenant_id"],
-             job["dataset"], received, loaded, rejected, time.monotonic() - started)
+    log.info("build finished", extra={
+        "dataset": job["dataset"], "version_id": version_id, "rows_received": received, "rows_loaded": loaded,
+        "rows_rejected": rejected, "seconds": round(time.monotonic() - started, 2),
+    })
 
 
 def run_job(conn: psycopg.Connection, job: dict) -> None:
     """Run a claimed job to the end: succeeded, or failed with a message that's safe to show."""
+    # Every log line of this build says which job and school group it belongs to.
+    tokens = [(job_id_var, job_id_var.set(str(job["id"]))), (tenant_var, tenant_var.set(job["tenant_id"]))]
     try:
         run_build(conn, job)
     except Exception:
-        log.exception("build %s failed", job["id"])
+        log.exception("build failed", extra={"dataset": job["dataset"]})
         jobs.mark_failed(conn, job["id"], FAILED)
     finally:
         jobs.release(conn, job["id"])
+        for var, token in reversed(tokens):
+            var.reset(token)  # the worker thread's next job starts clean
