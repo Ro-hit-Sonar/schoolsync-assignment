@@ -111,6 +111,25 @@ def test_renaming_an_id_column_keeps_the_id():
     assert not needs_person(old, new, "column_renamed")
 
 
+@pytest.mark.parametrize("field, value", [
+    ("can_be_empty", True),          # Marks could never be blank; Score may be
+    ("empty_values", ("0",)),        # zero marks would load as blanks
+    ("part_of_id", True),            # the ID changes too
+])
+def test_a_rename_that_also_changes_the_columns_rules_needs_a_person(field, value):
+    old = [CODE, MARKS]
+    new = [CODE, replace(MARKS, source_name="Score", **{field: value})]
+    assert change_type(old, new) == "column_renamed"  # still a rename: same meaning and type
+    assert needs_person(old, new, "column_renamed")
+
+
+def test_a_rename_that_changes_a_date_format_needs_a_person():
+    dob = col("DOB", "date", meaning="date_of_birth", fmt="DD/MM/YYYY")
+    old, new = [CODE, dob], [CODE, replace(dob, source_name="Birth_Date", format="MM/DD/YYYY")]
+    assert change_type(old, new) == "column_renamed"
+    assert needs_person(old, new, "column_renamed")
+
+
 def test_widening_needs_no_person():
     old, new = [CODE, MARKS], [CODE, replace(MARKS, type="decimal")]
     assert not needs_person(old, new, "type_widened")

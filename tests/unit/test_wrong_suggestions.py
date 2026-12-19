@@ -95,6 +95,16 @@ def test_any_other_change_needs_a_person():
     assert decision == "needs_review"
 
 
+def test_a_rename_that_turns_zero_marks_into_blanks_needs_a_person():
+    # Marks -> Score, and now "0" counts as empty: every zero mark would load as a blank.
+    marks = col("Marks", "integer", meaning="marks")
+    renamed = replace(SCORE, can_be_empty=True, empty_values=("0",))
+    decision, failing = evaluate([ROLL, renamed], rows({"Roll_No": "1", "Score": "0"}, {"Roll_No": "2", "Score": "35"}),
+                                 previous=[ROLL, marks])
+    assert failing == set()  # every check passes: only the change itself is the problem
+    assert decision == "needs_review"
+
+
 # --------------------------------------------------------------------------- and the right ones still pass
 
 def test_a_few_bad_values_within_the_limit_are_approved():

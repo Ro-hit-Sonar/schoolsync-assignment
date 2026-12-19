@@ -77,8 +77,12 @@ def needs_person(old: Sequence[Column] | None, new: Sequence[Column], change: st
     removed = before.keys() - after.keys()
     renamed = {}
     if change == "column_renamed":
-        # The data carries on under the new name, so nothing is lost and a renamed ID is the same ID.
         (r,), (a,) = removed, after.keys() - before.keys()
+        # A rename can also loosen a column's rules: Marks -> Score that now may be empty, or counts
+        # "0" as empty, would quietly turn zero marks into blanks. Only a pure rename passes alone.
+        if _fields(before[r]) != _fields(after[a]):
+            return True
+        # The data carries on under the new name, so nothing is lost and a renamed ID is the same ID.
         renamed = {r: a}
         removed = set()
     if any(not before[name].can_be_empty for name in removed):
