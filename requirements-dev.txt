@@ -1,0 +1,3 @@
+-r requirements.txt
+# pytest, httpx and psycopg, shared with the public tests
+-r tests/public/requirements.txt
